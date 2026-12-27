@@ -755,6 +755,12 @@ func (s *Store) sendHeartbeatIfNeeded(ctx context.Context) {
 		return
 	}
 
+	// A database file replaced under Litestream (restored by hand, say) is no
+	// longer the one it reads, so new writes would go unreplicated.
+	if s.anyDatabaseReplaced() {
+		return
+	}
+
 	// Record ping attempt time before making the request to ensure we respect
 	// the configured interval even if the ping fails. This prevents rapid
 	// retries that could overwhelm the endpoint.
@@ -784,6 +790,24 @@ func (s *Store) allReplicasReachable(ctx context.Context, timeout time.Duration)
 		}
 	}
 	return true
+}
+
+// anyDatabaseReplaced returns true if an enabled database's file is no
+// longer the one Litestream has open.
+func (s *Store) anyDatabaseReplaced() bool {
+	for _, db := range s.DBs() {
+		if !db.IsOpen() {
+			continue
+		}
+		if replaced, err := db.fileReplaced(); err != nil {
+			s.Logger.Warn("heartbeat withheld: cannot check database file", "db", db.Path(), "error", err)
+			return true
+		} else if replaced {
+			s.Logger.Warn("heartbeat withheld: database file was replaced; restart to replicate the new one", "db", db.Path())
+			return true
+		}
+	}
+	return false
 }
 
 // allDatabasesHealthy returns true if all databases have synced successfully
