@@ -1022,6 +1022,28 @@ func (db *DB) LastSuccessfulSyncAt() time.Time {
 	return db.lastSuccessfulSyncAt
 }
 
+// fileReplaced reports whether the file at the database's path is no longer
+// the one held open, as after it was deleted or replaced. Changes written to
+// the file now at the path are not seen.
+func (db *DB) fileReplaced() (bool, error) {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
+	if db.f == nil {
+		return false, nil
+	}
+	held, err := db.f.Stat()
+	if err != nil {
+		return false, err
+	}
+	fi, err := os.Stat(db.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	} else if err != nil {
+		return false, err
+	}
+	return !os.SameFile(held, fi), nil
+}
+
 // SyncStatus represents the current replication state of the database.
 type SyncStatus struct {
 	LocalTXID  ltx.TXID
