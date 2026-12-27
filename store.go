@@ -841,6 +841,12 @@ func (s *Store) sendHeartbeatIfNeeded(ctx context.Context) {
 		return
 	}
 
+	// An idle database records a successful sync without contacting its
+	// replica, so confirm each replica can be reached before vouching for it.
+	if !s.allReplicasReachable(ctx, hb.Timeout) {
+		return
+	}
+
 	// Record ping attempt time before making the request to ensure we respect
 	// the configured interval even if the ping fails. This prevents rapid
 	// retries that could overwhelm the endpoint.
@@ -852,6 +858,24 @@ func (s *Store) sendHeartbeatIfNeeded(ctx context.Context) {
 	}
 
 	s.Logger.Debug("heartbeat ping sent", "url", hb.URL)
+}
+
+// allReplicasReachable returns true if every enabled database's replica can
+// be listed.
+func (s *Store) allReplicasReachable(ctx context.Context, timeout time.Duration) bool {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	for _, db := range s.DBs() {
+		if !db.IsOpen() || db.Replica == nil {
+			continue
+		}
+		if _, err := db.Replica.MaxLTXFileInfo(ctx, 0); err != nil {
+			s.Logger.Warn("heartbeat withheld: cannot list replica", "db", db.Path(), "error", err)
+			return false
+		}
+	}
+	return true
 }
 
 // allDatabasesHealthy returns true if all databases have synced successfully
